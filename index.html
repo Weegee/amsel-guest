@@ -1,0 +1,213 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>Lalia</title>
+<style>
+  :root { color-scheme: light dark; font: 1.1em system-ui, sans-serif; }
+  body { margin: 1em; }
+  button { font: inherit; padding: .5em 1em; }
+  video { display: block; margin-top: 1em; max-width: 100%; }
+</style>
+<button id="join" disabled></button>
+<button id="leave" hidden></button>
+<p id="state" role="status"></p>
+<video id="remote" autoplay playsinline></video>
+<script>
+'use strict';
+// The caller's program reads the ICE username this page puts together, see src/link.rs. Both
+// sides have to agree on every byte.
+
+const TEXTS = {
+  en: {
+    join: 'Join', leave: 'Hang up',
+    ready: 'Your camera and microphone start when you join.',
+    connecting: 'Connecting …', connected: 'Connected.', ended: 'The call has ended.',
+    failed: 'No connection. Ask for a new link, or try another network.',
+    link: 'This link is incomplete. Copy it again in full.',
+    secure: 'The browser allows camera and microphone only on a secure page (https).',
+    media: 'Camera or microphone is not available: ', codec: 'This browser does not offer H.264 video.',
+  },
+  de: {
+    join: 'Beitreten', leave: 'Auflegen',
+    ready: 'Kamera und Mikrofon starten, sobald du beitrittst.',
+    connecting: 'Verbindung wird aufgebaut …', connected: 'Verbunden.', ended: 'Der Anruf ist beendet.',
+    failed: 'Keine Verbindung. Bitte um einen neuen Link oder versuche ein anderes Netz.',
+    link: 'Der Link ist unvollständig. Kopiere ihn noch einmal ganz.',
+    secure: 'Der Browser erlaubt Kamera und Mikrofon nur auf einer sicheren Seite (https).',
+    media: 'Kamera oder Mikrofon ist nicht verfügbar: ', codec: 'Dieser Browser bietet kein H.264-Video an.',
+  },
+};
+const LANG = navigator.language.startsWith('de') ? 'de' : 'en';
+const T = TEXTS[LANG];
+const $ = id => document.getElementById(id);
+const say = text => { $('state').textContent = text; };
+
+const MID = 'urn:ietf:params:rtp-hdrext:sdes:mid';
+const TWCC = 'http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01';
+// The native side sends with these fixed SSRCs, see src/net.rs.
+const AUDIO = 0x1a11a001, VIDEO = 0x1a11a002, RTX = 0x1a11a003;
+
+const utf8 = text => new TextEncoder().encode(text);
+const base64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/=+$/, '');
+
+function readLink(fragment) {
+  const text = atob(fragment.replace(/-/g, '+').replace(/_/g, '/'));
+  const b = Uint8Array.from(text, c => c.charCodeAt(0));
+  if (b.length < 56 || b[0] !== 1) throw new Error('link');
+  const link = { secret: b.slice(1, 17), fingerprint: b.slice(17, 49), port: b[49] << 8 | b[50], addresses: [] };
+  for (let i = 51; i < b.length;) {
+    const size = { 4: 4, 6: 16 }[b[i]];
+    const a = b.slice(i + 1, i + 1 + size);
+    if (!size || a.length !== size) throw new Error('link');
+    link.addresses.push(size === 4 ? a.join('.')
+      : Array.from({ length: 8 }, (_, n) => (a[2 * n] << 8 | a[2 * n + 1]).toString(16)).join(':'));
+    i += 1 + size;
+  }
+  return link;
+}
+
+async function deriveKeys(link) {
+  const secret = await crypto.subtle.importKey('raw', link.secret, 'HKDF', false, ['deriveBits']);
+  const derive = async info => new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: link.fingerprint, info: utf8(info) }, secret, 256));
+  return {
+    password: base64((await derive('lalia 1 ice')).slice(0, 18)),
+    guest: await crypto.subtle.importKey('raw', await derive('lalia 1 guest'),
+      { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
+  };
+}
+
+// Reads what the native side has to know from the browser's own, unchanged offer.
+function readOffer(sdp) {
+  const find = (text, pattern) => (text.match(pattern) || [])[1];
+  const sections = sdp.split(/\r\n(?=m=)/).slice(1);
+  const audio = sections.find(s => s.startsWith('m=audio')), video = sections.find(s => s.startsWith('m=video'));
+  const h264 = [...video.matchAll(/^a=rtpmap:(\d+) H264\/90000/gim)].map(m => m[1]).find(pt => {
+    const format = find(video, new RegExp(`^a=fmtp:${pt} (.*)`, 'm')) || '';
+    return /packetization-mode=1/.test(format) && /profile-level-id=42e0/i.test(format);
+  });
+  if (!h264) throw new Error('codec');
+  const extension = uri => Number(video.split('\r\n').map(l => l.match(/^a=extmap:(\d+)\S* (\S+)/))
+    .find(m => m && m[2] === uri)?.[1]);
+  const pair = video.match(/^a=ssrc-group:FID (\d+) (\d+)/m);
+  return {
+    ufrag: find(sdp, /^a=ice-ufrag:(\S+)/m), password: find(sdp, /^a=ice-pwd:(\S+)/m),
+    fingerprint: find(sdp, /^a=fingerprint:sha-256 (\S+)/im).split(':').map(x => parseInt(x, 16)),
+    mids: [audio, video].map(s => find(s, /^a=mid:(\S+)/m)),
+    opus: Number(find(audio, /^a=rtpmap:(\d+) opus\/48000/im)), h264: Number(h264),
+    rtx: Number(find(video, new RegExp(`^a=fmtp:(\\d+) apt=${h264}\\b`, 'm')) || 0),
+    mid: extension(MID), twcc: extension(TWCC),
+    ssrcs: [find(audio, /^a=ssrc:(\d+)/m), pair ? pair[1] : find(video, /^a=ssrc:(\d+)/m), pair ? pair[2] : 0].map(Number),
+  };
+}
+
+// The username fragment of the native side carries the signed offer and our ICE password.
+async function packOffer(offer, key) {
+  const data = new DataView(new ArrayBuffer(48));
+  offer.fingerprint.forEach((x, i) => data.setUint8(i, x));
+  [offer.opus, offer.h264, offer.rtx, offer.mid << 4 | offer.twcc].forEach((x, i) => data.setUint8(32 + i, x));
+  offer.ssrcs.forEach((x, i) => data.setUint32(36 + 4 * i, x));
+  const bytes = new Uint8Array(data.buffer);
+  const signed = new Uint8Array([...bytes, ...utf8(`${offer.ufrag}:${offer.password}`)]);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, signed));
+  return 'lalia1' + base64(new Uint8Array([...bytes, ...signature.slice(0, 12)])) + offer.password;
+}
+
+function buildAnswer(offer, link, ufrag, password) {
+  const fingerprint = [...link.fingerprint].map(x => x.toString(16).padStart(2, '0').toUpperCase()).join(':');
+  const section = (kind, mid, formats, lines) => [
+    `m=${kind} 9 UDP/TLS/RTP/SAVPF ${formats.join(' ')}`, 'c=IN IP4 0.0.0.0', `a=mid:${mid}`,
+    `a=ice-ufrag:${ufrag}`, `a=ice-pwd:${password}`, `a=fingerprint:sha-256 ${fingerprint}`,
+    'a=setup:passive', 'a=rtcp-mux', 'a=sendrecv', `a=extmap:${offer.mid} ${MID}`, `a=extmap:${offer.twcc} ${TWCC}`,
+    ...lines,
+    ...link.addresses.map((a, i) => `a=candidate:${i + 1} 1 udp ${2130706431 - i} ${a} ${link.port} typ host`),
+    'a=end-of-candidates',
+  ];
+  const { opus, h264, rtx } = offer;
+  return ['v=0', 'o=- 1 1 IN IP4 0.0.0.0', 's=-', 't=0 0', `a=group:BUNDLE ${offer.mids.join(' ')}`,
+    ...section('audio', offer.mids[0], [opus], [
+      'a=msid:lalia audio', `a=rtpmap:${opus} opus/48000/2`, `a=fmtp:${opus} minptime=10;useinbandfec=1`,
+      `a=rtcp-fb:${opus} transport-cc`, `a=ssrc:${AUDIO} cname:lalia`]),
+    ...section('video', offer.mids[1], rtx ? [h264, rtx] : [h264], [
+      'a=msid:lalia video', `a=rtpmap:${h264} H264/90000`,
+      `a=fmtp:${h264} level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f`,
+      ...['nack', 'nack pli', 'ccm fir', 'transport-cc'].map(f => `a=rtcp-fb:${h264} ${f}`),
+      ...(rtx ? [`a=rtpmap:${rtx} rtx/90000`, `a=fmtp:${rtx} apt=${h264}`, `a=ssrc-group:FID ${VIDEO} ${RTX}`] : []),
+      `a=ssrc:${VIDEO} cname:lalia`, ...(rtx ? [`a=ssrc:${RTX} cname:lalia`] : [])]),
+  ].join('\r\n') + '\r\n';
+}
+
+let pc, media, over = false;
+
+function end(text) {
+  if (over) return;
+  over = true;
+  pc?.close();
+  media?.getTracks().forEach(track => track.stop());
+  $('remote').srcObject = null;
+  $('leave').hidden = true;
+  say(text);
+}
+
+async function join() {
+  $('join').hidden = true;
+  say(T.connecting);
+  const link = readLink(location.hash.slice(1));
+  const keys = await deriveKeys(link);
+  try {
+    media = await navigator.mediaDevices.getUserMedia({
+      audio: true, video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+  } catch (error) {
+    return end(T.media + error.message);
+  }
+  pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
+  const remote = new MediaStream();
+  $('remote').srcObject = remote;
+  $('remote').requestVideoFrameCallback?.(() => performance.mark('first-frame'));
+  pc.ontrack = event => remote.addTrack(event.track);
+  const giveUp = setTimeout(() => end(T.failed), 20000);
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') {
+      clearTimeout(giveUp);
+      performance.mark('connected');
+      $('leave').hidden = false;
+      say(T.connected);
+    } else if (pc.connectionState === 'failed') {
+      end($('leave').hidden ? T.failed : T.ended);
+    } else if (pc.connectionState === 'closed') {
+      end(T.ended);
+    }
+  };
+  for (const track of [media.getAudioTracks()[0], media.getVideoTracks()[0]]) {
+    pc.addTransceiver(track, { direction: 'sendrecv', streams: [media] });
+  }
+  await pc.setLocalDescription(await pc.createOffer());
+  // The caller hanging up closes DTLS at once; the connection state follows much later.
+  const transport = pc.getSenders()[0].transport;
+  transport.onstatechange = () => { if (transport.state === 'closed') end(T.ended); };
+  const offer = readOffer(pc.localDescription.sdp);
+  const ufrag = await packOffer(offer, keys.guest);
+  await pc.setRemoteDescription({ type: 'answer', sdp: buildAnswer(offer, link, ufrag, keys.password) });
+}
+
+document.documentElement.lang = LANG;
+$('join').textContent = T.join;
+$('leave').textContent = T.leave;
+$('leave').onclick = () => end(T.ended);
+$('join').onclick = () => join().catch(error => end(T[error.message] || String(error)));
+window.addEventListener('pagehide', () => pc?.close());
+try {
+  readLink(location.hash.slice(1));
+  say(isSecureContext ? T.ready : T.secure);
+  $('join').disabled = !isSecureContext;
+} catch {
+  say(T.link);
+}
+</script>
+</html>
