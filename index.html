@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy"
-  content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+  content="default-src 'none'; script-src 'sha256-W3U1t843i4MUu28DrAp4rEskMOphhB83gleZvckwgVk='; style-src 'sha256-RcaoO/J4jhXPQWKaVjEoZWhcXEYrsZrhR4QbfyIeb88='; img-src data:; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
 <link rel="icon" href="data:,">
 <title>Lalia</title>
 <style>
@@ -25,22 +25,44 @@
 
 const TEXTS = {
   en: {
-    join: 'Join', leave: 'Hang up',
+    join: 'Join', leave: 'Hang up', retry: 'Try again',
     ready: 'Your camera and microphone start when you join.',
-    connecting: 'Connecting …', connected: 'Connected.', ended: 'The call has ended.',
-    failed: 'No connection. Ask for a new link, or try another network.',
+    connecting: 'Connecting …', connected: 'Connected.',
+    interrupted: 'Connection interrupted. Trying to reconnect …',
+    lost: 'The connection was lost. For another call, ask for a new link.',
+    ended: 'The call has ended. For another call, ask for a new link.',
+    failed: 'No connection. The link may have expired, or this network blocks calls. Ask for a new link or switch between Wi-Fi and mobile data.',
     link: 'This link is incomplete. Copy it again in full.',
     secure: 'The browser allows camera and microphone only on a secure page (https).',
-    media: 'Camera or microphone is not available: ', codec: 'This browser does not offer H.264 video.',
+    codec: 'This browser does not offer H.264 video.',
+    framed: 'Open this link in its own tab to join.',
+    unsupported: 'This app cannot make calls. Open the link in Safari or Chrome.',
+    blocked: 'Camera and microphone are blocked. Tap “Try again” and allow them.',
+    blockedApple: 'If no question appears: tap the page menu in the address bar, open the website settings and allow camera and microphone.',
+    nomic: 'No microphone was found. Connect one and try again.',
+    busy: 'Another app is using the camera or microphone. Close it and try again.',
+    audioOnly: 'No camera, so the other side only hears you.',
+    other: 'Something went wrong. Try again.',
   },
   de: {
-    join: 'Beitreten', leave: 'Auflegen',
+    join: 'Beitreten', leave: 'Auflegen', retry: 'Noch einmal versuchen',
     ready: 'Kamera und Mikrofon starten, sobald du beitrittst.',
-    connecting: 'Verbindung wird aufgebaut …', connected: 'Verbunden.', ended: 'Der Anruf ist beendet.',
-    failed: 'Keine Verbindung. Bitte um einen neuen Link oder versuche ein anderes Netz.',
+    connecting: 'Verbindung wird aufgebaut …', connected: 'Verbunden.',
+    interrupted: 'Verbindung unterbrochen. Ich verbinde neu …',
+    lost: 'Die Verbindung ist abgebrochen. Für einen neuen Anruf brauchst du einen neuen Link.',
+    ended: 'Der Anruf ist beendet. Für einen neuen Anruf brauchst du einen neuen Link.',
+    failed: 'Keine Verbindung. Vielleicht ist der Link abgelaufen, oder dieses Netz sperrt Anrufe. Bitte um einen neuen Link oder wechsle zwischen WLAN und Mobilfunk.',
     link: 'Der Link ist unvollständig. Kopiere ihn noch einmal ganz.',
     secure: 'Der Browser erlaubt Kamera und Mikrofon nur auf einer sicheren Seite (https).',
-    media: 'Kamera oder Mikrofon ist nicht verfügbar: ', codec: 'Dieser Browser bietet kein H.264-Video an.',
+    codec: 'Dieser Browser bietet kein H.264-Video an.',
+    framed: 'Öffne den Link in einem eigenen Tab, um beizutreten.',
+    unsupported: 'Diese App kann keine Anrufe. Öffne den Link in Safari oder Chrome.',
+    blocked: 'Kamera und Mikrofon sind gesperrt. Tippe auf „Noch einmal versuchen“ und erlaube beides.',
+    blockedApple: 'Kommt keine Frage: Tippe in der Adressleiste auf das Seitenmenü, öffne die Website-Einstellungen und erlaube Kamera und Mikrofon.',
+    nomic: 'Es wurde kein Mikrofon gefunden. Schließe eines an und versuche es noch einmal.',
+    busy: 'Eine andere App benutzt Kamera oder Mikrofon. Beende sie und versuche es noch einmal.',
+    audioOnly: 'Ohne Kamera: Die andere Seite hört dich nur.',
+    other: 'Etwas ist schiefgegangen. Versuche es noch einmal.',
   },
 };
 const LANG = navigator.language.startsWith('de') ? 'de' : 'en';
@@ -57,7 +79,9 @@ const utf8 = text => new TextEncoder().encode(text);
 const base64 = bytes => btoa(String.fromCharCode(...bytes)).replace(/=+$/, '');
 
 function readLink(fragment) {
-  const text = atob(fragment.replace(/-/g, '+').replace(/_/g, '/'));
+  // Messengers like to make a full stop or a bracket part of the link.
+  const whole = fragment.replace(/(?:%[0-9A-Fa-f]{2}|[^A-Za-z0-9_-])+$/, '');
+  const text = atob(whole.replace(/-/g, '+').replace(/_/g, '/'));
   const b = Uint8Array.from(text, c => c.charCodeAt(0));
   if (b.length < 56 || b[0] !== 1) throw new Error('link');
   const link = { secret: b.slice(1, 17), fingerprint: b.slice(17, 49), port: b[49] << 8 | b[50], addresses: [] };
@@ -143,69 +167,226 @@ function buildAnswer(offer, link, ufrag, password) {
   ].join('\r\n') + '\r\n';
 }
 
-let pc, media, over = false;
+// The connection in use, and while it is interrupted a second one which may replace it.
+let pc, spare, media, link, keys, certificate, wake, started = false, over = false, newLink = false;
+let giveUp, retry, gone, connected = false, broken = false;
 
-function end(text) {
+// A link is for one call, so only a failed attempt offers another one.
+function end(text, again) {
   if (over) return;
   over = true;
+  clearTimeout(giveUp);
+  clearInterval(retry);
+  clearTimeout(gone);
+  spare?.close();
   pc?.close();
+  wake?.release().catch(() => {});
   media?.getTracks().forEach(track => track.stop());
   $('remote').srcObject = null;
   $('leave').hidden = true;
   say(text);
+  if (again) {
+    $('join').textContent = T.retry;
+    $('join').onclick = () => location.reload();
+    $('join').disabled = $('join').hidden = false;
+  }
+  if (newLink) location.reload();
+}
+
+// The values of the running call for a later view which shows them; no address is in them.
+// Rates are means since the last call of this function. What a browser does not say is null.
+let counted = {};
+async function technical() {
+  if (!pc) return null;
+  const all = [...(await pc.getStats()).values()];
+  const find = (type, kind) => all.find(x => x.type === type && (!kind || x.kind === kind)) || {};
+  const transport = find('transport');
+  const pair = all.find(x => x.id === transport.selectedCandidatePairId) ||
+    all.find(x => x.type === 'candidate-pair' && x.nominated && x.state === 'succeeded') || {};
+  const out = find('outbound-rtp', 'video'), back = find('inbound-rtp', 'video');
+  const far = find('remote-inbound-rtp', 'video');
+  const now = performance.now(), sent = pair.bytesSent, got = pair.bytesReceived;
+  const kbit = (bytes, before) => bytes >= before ? Math.round((bytes - before) * 8 / (now - counted.at)) : null;
+  const rates = { out: kbit(sent, counted.sent), in: kbit(got, counted.got) };
+  counted = { at: now, sent, got };
+  const other = all.find(x => x.id === pair.remoteCandidateId) || {};
+  const address = other.address || other.ip || '';
+  const near = /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|f[cd]|fe80|::1$)|\.local$/i;
+  const path = !address ? null : near.test(address) ? 'local' : address.includes(':') ? 'internet-v6' : 'internet-v4';
+  const arrived = (back.packetsLost ?? 0) + (back.packetsReceived ?? 0);
+  const why = { bandwidth: 'network', cpu: 'computer', none: 'none' };
+  return {
+    height_out: out.frameHeight ?? null, fps_out: out.framesPerSecond ?? null,
+    height_in: back.frameHeight ?? null, fps_in: back.framesPerSecond ?? null,
+    kbit_out: rates.out, kbit_in: rates.in,
+    rtt_ms: pair.currentRoundTripTime >= 0 ? Math.round(pair.currentRoundTripTime * 1000) : null,
+    loss_out: far.fractionLost ?? null,
+    loss_in: arrived ? Math.max(back.packetsLost ?? 0, 0) / arrived : null,
+    estimate_kbit: pair.availableOutgoingBitrate ? Math.round(pair.availableOutgoingBitrate / 1000) : null,
+    path,
+    limited_by: why[out.qualityLimitationReason] ?? null,
+  };
+}
+
+// A screen which goes dark would make Safari mute camera and microphone.
+async function keepAwake() {
+  try {
+    wake = await navigator.wakeLock?.request('screen');
+  } catch (error) {
+    console.warn(error);
+  }
+}
+
+function show() {
+  $('remote').srcObject = pc.stream;
+}
+
+function established() {
+  if (!connected) keepAwake();
+  connected = true;
+  broken = false;
+  clearTimeout(giveUp);
+  clearInterval(retry);
+  clearTimeout(gone);
+  spare?.close();
+  spare = null;
+  performance.mark('connected');
+  $('leave').hidden = false;
+  say(media.getVideoTracks().length ? T.connected : `${T.connected} ${T.audioOnly}`);
+}
+
+// The old connection stays until a new one stands: closing it would end the call at the other side.
+// Timers and events start attempts at the same time; only the newest one is kept. One whose DTLS
+// already stands is waited for: its goodbye would end the call.
+let attempt = 0;
+async function reconnect() {
+  if (over || spare?.getSenders()[0].transport.state === 'connected') return;
+  const mine = ++attempt;
+  spare?.close();
+  spare = null;
+  let next;
+  try {
+    next = await connect();
+  } catch (error) {
+    console.warn(error); // The next tick tries again.
+    return;
+  }
+  if (mine !== attempt || over || !broken && pc.connectionState === 'connected') next.close();
+  else spare = next;
+}
+
+function interrupted() {
+  if (broken) return;
+  broken = true;
+  say(T.interrupted);
+  setTimeout(() => { if (broken) reconnect(); }, 3000);
+  retry = setInterval(reconnect, 8000);
+  // The program has ended the call by now, and the link is used up: nothing to try again.
+  gone = setTimeout(() => end(T.lost), 30000);
+}
+
+function changed(peer) {
+  const state = peer.connectionState;
+  if (peer === spare && state === 'connected') {
+    pc.onconnectionstatechange = null;
+    pc.close();
+    pc = spare;
+    spare = null;
+    show();
+    established();
+  }
+  if (peer !== pc) return;
+  if (state === 'connected') established();
+  else if (state === 'disconnected' && connected) interrupted();
+  else if (state === 'failed') {
+    if (!connected) return end(T.failed, true);
+    interrupted();
+    reconnect();
+  } else if (state === 'closed') end(T.ended);
+}
+
+// The name of the error decides; the browser's own text helps nobody who is not a developer.
+function reason(error) {
+  console.warn(error);
+  if (error.name === 'NotAllowedError') {
+    const apple = /iPhone|iPad/.test(navigator.userAgent)
+      || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+    return apple ? `${T.blocked} ${T.blockedApple}` : T.blocked;
+  }
+  if (error.name === 'NotFoundError' || error.name === 'OverconstrainedError') return T.nomic;
+  if (error.name === 'NotReadableError' || error.name === 'AbortError') return T.busy;
+  return T[error.message] || T.other;
+}
+
+// Without a usable camera the call goes on with sound only.
+async function capture() {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: true, video:
+      { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: 'user' } });
+  } catch (error) {
+    if (!['NotFoundError', 'NotReadableError', 'OverconstrainedError'].includes(error.name)) throw error;
+    return navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
+async function connect() {
+  const peer = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle', certificates: [certificate] });
+  peer.stream = new MediaStream();
+  peer.ontrack = event => peer.stream.addTrack(event.track);
+  peer.onconnectionstatechange = () => changed(peer);
+  // The program needs a video channel even from a guest without a camera.
+  for (const track of [media.getAudioTracks()[0], media.getVideoTracks()[0] ?? 'video']) {
+    peer.addTransceiver(track, { direction: 'sendrecv', streams: [media] });
+  }
+  await peer.setLocalDescription(await peer.createOffer());
+  // The caller hanging up closes DTLS at once; the connection state follows much later.
+  const transport = peer.getSenders()[0].transport;
+  transport.onstatechange = () => { if (transport.state === 'closed' && peer === pc) end(T.ended); };
+  const offer = readOffer(peer.localDescription.sdp);
+  const ufrag = await packOffer(offer, keys.guest);
+  await peer.setRemoteDescription({ type: 'answer', sdp: buildAnswer(offer, link, ufrag, keys.password) });
+  return peer;
 }
 
 async function join() {
+  started = true;
   $('join').hidden = true;
   say(T.connecting);
-  const link = readLink(location.hash.slice(1));
-  const keys = await deriveKeys(link);
-  try {
-    media = await navigator.mediaDevices.getUserMedia({
-      audio: true, video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
-  } catch (error) {
-    return end(T.media + error.message);
-  }
-  pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
-  const remote = new MediaStream();
-  $('remote').srcObject = remote;
+  link = readLink(location.hash.slice(1));
+  keys = await deriveKeys(link);
+  media = await capture();
+  // One certificate for every connection of this call: by it the program knows the same guest.
+  certificate = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
+  giveUp = setTimeout(() => end(T.failed, true), 20000);
+  pc = await connect();
+  show();
   $('remote').requestVideoFrameCallback?.(() => performance.mark('first-frame'));
-  pc.ontrack = event => remote.addTrack(event.track);
-  const giveUp = setTimeout(() => end(T.failed), 20000);
-  pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') {
-      clearTimeout(giveUp);
-      performance.mark('connected');
-      $('leave').hidden = false;
-      say(T.connected);
-    } else if (pc.connectionState === 'failed') {
-      end($('leave').hidden ? T.failed : T.ended);
-    } else if (pc.connectionState === 'closed') {
-      end(T.ended);
-    }
-  };
-  for (const track of [media.getAudioTracks()[0], media.getVideoTracks()[0]]) {
-    pc.addTransceiver(track, { direction: 'sendrecv', streams: [media] });
-  }
-  await pc.setLocalDescription(await pc.createOffer());
-  // The caller hanging up closes DTLS at once; the connection state follows much later.
-  const transport = pc.getSenders()[0].transport;
-  transport.onstatechange = () => { if (transport.state === 'closed') end(T.ended); };
-  const offer = readOffer(pc.localDescription.sdp);
-  const ufrag = await packOffer(offer, keys.guest);
-  await pc.setRemoteDescription({ type: 'answer', sdp: buildAnswer(offer, link, ufrag, keys.password) });
 }
 
 document.documentElement.lang = LANG;
 $('join').textContent = T.join;
 $('leave').textContent = T.leave;
 $('leave').onclick = () => end(T.ended);
-$('join').onclick = () => join().catch(error => end(T[error.message] || String(error)));
-window.addEventListener('pagehide', () => pc?.close());
+$('join').onclick = () => join().catch(error => end(reason(error), true));
+// A new link pasted into this tab changes only the part after “#” and loads nothing by itself.
+window.addEventListener('hashchange', () => {
+  if (started && !over) newLink = true;
+  else location.reload();
+});
+window.addEventListener('online', () => { if (connected && !over) reconnect(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && connected && !over) keepAwake();
+});
+window.addEventListener('pagehide', () => { if (started) end(T.ended); });
+// Back from the browser's cache the page would still claim to be connected.
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 try {
   readLink(location.hash.slice(1));
-  say(isSecureContext ? T.ready : T.secure);
-  $('join').disabled = !isSecureContext;
+  // Another page around this one could trick the guest into joining.
+  const problem = window.top !== window ? T.framed : !isSecureContext ? T.secure
+    : !navigator.mediaDevices ? T.unsupported : '';
+  say(problem || T.ready);
+  $('join').disabled = !!problem;
 } catch {
   say(T.link);
 }
