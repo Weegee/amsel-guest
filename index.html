@@ -6,76 +6,215 @@
 <meta name="text-scale" content="scale">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy"
-  content="default-src 'none'; script-src 'sha256-aIVCwPo01NMNmuFWSvTcy7SbNiAcCBgrCIIYGnayVtI=' 'wasm-unsafe-eval'; worker-src blob:; style-src 'sha256-iM6uNwqva4MQyvYfcdl3aC7r8x1io6wMtneIcjWxqtM='; img-src data:; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types amsel">
+  content="default-src 'none'; script-src 'sha256-If1rs7MxbI6tfPmkrz/g31Xrcvb7EsTUsFA2nDiot2c=' 'wasm-unsafe-eval'; worker-src blob:; style-src 'sha256-ta0a385YkIzpXq6TQNFkRSoOcSoVD6dUQF7sB6CDydk='; img-src data:; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types amsel">
 <link rel="icon" type="image/svg+xml"
   href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Cstyle%3E.b%7Bfill:%23ff91af%7D.m%7Bfill:%231c1b1f;stroke:%231c1b1f%7D@media (prefers-color-scheme:dark)%7B.b%7Bfill:%231c1b1f%7D.m%7Bfill:%23ff91af;stroke:%23ff91af%7D%7D%3C/style%3E%3Crect class='b' x='21' y='21' width='66' height='66' rx='16'/%3E%3Cg transform='translate(55.8 52.5) scale(.819) translate(-56 -54)'%3E%3Cpath class='m' d='M27 53A21.500 21.500 0 0 1 70 52C70 60 70.500 64 74 72C74.800 74.500 73 76 70.500 76.500C58 79 38 79 26.500 76.500C23.500 76 22 74 23 71.500C26 65 27 60 27 53Z' stroke-width='4' stroke-linejoin='round'/%3E%3Cpath class='m' d='M77 47.500C82 48 87.500 50.500 90.500 53.500C87.500 57 82 59 77 59Z' stroke-width='4' stroke-linejoin='round'/%3E%3Ccircle class='b' cx='57' cy='50' r='8.6'/%3E%3Ccircle fill='%231c1b1f' cx='57' cy='50' r='5.85'/%3E%3Ccircle fill='%23ff91af' cx='59.32' cy='47.42' r='2.58'/%3E%3C/g%3E%3C/svg%3E">
 <title>Amsel</title>
 <style>
   :root { color-scheme: light dark; --bg: #fff; --fg: #16181d; --soft: #eef0f3; --line: #767b85;
-          --main: #0a5bc4; --on-main: #fff; --stop: #a8201a; }
+          --main: #0a5bc4; --on-main: #fff; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #111318; --fg: #f1f2f4; --soft: #23262e; --line: #8b909b; --main: #9cc4ff;
-            --on-main: #06213f; --stop: #ffb0a8; }
+    :root { --bg: #111318; --fg: #f1f2f4; --soft: #23262e; --line: #8b909b; --main: #a9ccff; --on-main: #06213f; }
   }
   * { box-sizing: border-box; margin: 0; }
-  body { font: 1.125rem/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); min-height: 100dvh;
-         display: flex; flex-direction: column; gap: .75rem; max-width: 40rem; margin: 0 auto;
-         padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom)); }
   [hidden] { display: none !important; }
-  .picture { position: relative; flex: 1 1 12rem; min-height: 9rem; border-radius: 1rem; overflow: hidden;
-             background: var(--soft); }
-  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  [data-view=call] #self { inset: auto .5rem .5rem auto; width: 28%; height: auto; aspect-ratio: 3/4;
-                           object-fit: cover; border-radius: .75rem; border: 2px solid var(--fg); }
-  p { overflow-wrap: anywhere; }
+  body { font: 1rem/1.35 system-ui, sans-serif; background: var(--bg); color: var(--fg); min-height: 100dvh;
+         overflow-wrap: anywhere; }
+  /* Over a picture everything is light on dark, in both colour schemes. */
+  body:is([data-view=ready], [data-view=connecting], [data-view=call]) { background: #000; color: #fff; }
+  /* No CSS filter: it would be computed again with every picture of the call. */
+  #backdrop { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+  #remote { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .shade { position: fixed; inset: auto 0 0; height: calc(var(--stack, 12rem) + 90px);
+           background: linear-gradient(#0000, #0009 35%, #000c); pointer-events: none; }
+  .shade.up { inset: 0 0 auto; height: calc(env(safe-area-inset-top) + 8rem); transform: scaleY(-1); }
+  body:not([data-view=ready], [data-view=connecting], [data-view=call]) .shade { display: none; }
+
+  /* The own picture fills the screen until the call stands, then it is small and can be moved. */
+  #pip { position: fixed; inset: 0; z-index: 1; overflow: hidden; }
+  #pip.none { visibility: hidden; }
+  #self { width: 100%; height: 100%; object-fit: cover; }
+  [data-view=call] #pip { inset: auto; width: clamp(96px, 27vw, 220px); aspect-ratio: 3/4; border: 2px solid #ffffffb0;
+    border-radius: 16px; box-shadow: 0 2px 14px #0008; touch-action: none; cursor: grab; }
+  @media (orientation: landscape) {
+    [data-view=call] #pip { width: clamp(96px, 17vw, 220px); aspect-ratio: 16/9; }
+  }
+  [data-view=call] #pip[data-corner$=r] { right: max(14px, env(safe-area-inset-right)); }
+  [data-view=call] #pip[data-corner$=l] { left: max(14px, env(safe-area-inset-left)); }
+  [data-view=call] #pip[data-corner^=b] { bottom: calc(env(safe-area-inset-bottom) + var(--stack, 8rem) + 28px); }
+  [data-view=call] #pip[data-corner^=t] { top: calc(env(safe-area-inset-top) + 4rem); }
+  [data-view=call].quiet #pip[data-corner^=b] { bottom: calc(env(safe-area-inset-bottom) + 16px); }
+  /* On a wide screen there is room beside the buttons. */
+  @media (min-width: 900px) {
+    [data-view=call] #pip[data-corner^=b] { bottom: calc(env(safe-area-inset-bottom) + 16px); }
+  }
+  [data-view=call].quiet #pip[data-corner^=t] { top: calc(env(safe-area-inset-top) + 16px); }
+
+  main { position: relative; z-index: 2; display: flex; flex-direction: column; justify-content: flex-end;
+         min-height: 100dvh; pointer-events: none;
+         padding: max(12px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+                  calc(env(safe-area-inset-bottom) + 16px) max(6px, env(safe-area-inset-left)); }
+  body:not([data-view=ready], [data-view=connecting], [data-view=call]) main { justify-content: center; }
+  #stack { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; max-width: 40rem;
+           margin: 0 auto; text-align: center; }
+  #stack > * { pointer-events: auto; max-width: 100%; }
+  #state { font-weight: 700; font-size: 1.0625rem; max-width: 30rem; padding: 0 12px; }
+  #state:empty { display: none; }
+  #state.sr { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%);
+              white-space: nowrap; }
+  #hint { max-width: 30rem; padding: 0 12px; }
+  #tip { font-size: .9375rem; padding: 0 12px; }
+  body:is([data-view=ready], [data-view=connecting], [data-view=call]) :is(#state, #tip, #top, #tools) {
+    text-shadow: 0 0 4px #000, 0 0 2px #000; }
+
+  button, select, input { font: inherit; }
+  button { cursor: pointer; touch-action: manipulation; }
+  .pill { min-height: 54px; width: min(100% - 24px, 22rem); padding: .6rem 1.25rem; border: 0; border-radius: 999px;
+          background: var(--main); color: var(--on-main); font-weight: 700; font-size: 1.0625rem; }
+  body[data-view=ready] .pill { background: #a9ccff; color: #06213f; }
+  .pill:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+
+  #toolbox { position: relative; }
+  #tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px clamp(4px, 1.5vw, 6px); }
+  #tools button { display: grid; justify-items: center; align-content: start; gap: 5px; width: 5.4em; padding: 0;
+    border: 0; background: none; color: #fff; font-weight: 600; font-size: .8125rem; line-height: 1.2;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #tools i { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; background: #1b1d22b8; }
+  svg { width: 26px; height: 26px; fill: currentColor; }
+  .when-off, .off .when-on { display: none; }
+  .off .when-off { display: block; }
+  #tools .off i { background: #f9c6c0; color: #8a1109; }
+  #tools #leave { margin-left: clamp(6px, 3.6vw, 14px); }
+  #leave i, #tools #leave i { background: #d92d20; }
+  #tools button:focus-visible { outline: none; }
+  #tools button:is(:focus-visible, .held) i { outline: 3px solid #fff; outline-offset: 3px; }
+  .onecamera :is(#flip, #switch) { display: none !important; }
+
+  #explain { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%);
+    width: min(330px, 100vw - 32px); max-height: 45dvh; overflow: auto; padding: 12px 16px; border-radius: 18px;
+    background: #fff; color: #15171b; text-align: start; box-shadow: 0 4px 24px #0006; }
+  #explain strong { display: block; }
+
+  #top { position: fixed; z-index: 2; top: calc(env(safe-area-inset-top) + 20px);
+    left: calc(env(safe-area-inset-left) + 20px); display: flex; align-items: center; gap: 8px; color: #fff;
+    font-weight: 700; font-size: 1.0625rem; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #top svg { width: 18px; height: 18px; }
+  #mutedSign { position: fixed; z-index: 2; left: calc(env(safe-area-inset-left) + 18px);
+    bottom: calc(env(safe-area-inset-bottom) + 16px); display: grid; place-items: center; width: 40px; height: 40px;
+    border-radius: 50%; background: #f9c6c0; color: #8a1109; visibility: hidden; }
+  #mutedSign svg { width: 22px; height: 22px; }
+  body:has(#pip[data-corner=bl]:not(.none)) #mutedSign { left: auto; right: calc(env(safe-area-inset-right) + 18px); }
+  [data-view=call].quiet.muted #mutedSign { visibility: visible; }
+
+  /* Without a touch the buttons go; they stay reachable for keyboard and screen reader, which brings them back. */
+  :is(#stack, #top, .shade) { transition: opacity .2s; }
+  .quiet :is(#stack, #top, .shade) { opacity: 0; }
+  .quiet #stack, .quiet #stack * { pointer-events: none !important; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+  dialog { border: 0; padding: 0; overflow: auto; }
+  h2 { font-size: 1.0625rem; }
+  #tour { width: min(330px, 100vw - 30px); max-height: calc(100dvh - 24px); margin: auto auto 20dvh;
+    border-radius: 18px; background: #fff; color: #15171b; }
+  #tour::backdrop { background: #000b; }
+  #tour div { padding: 14px 16px; }
+  #tour footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+    margin-top: 12px; font-weight: 700; }
+  #tourNext { min-height: 44px; margin-left: auto; padding: .4rem 1.25rem; border: 0; border-radius: 999px;
+    background: #1d5fd0; color: #fff; font-weight: 700; }
+  #tourNext:focus-visible { outline: 3px solid #15171b; outline-offset: 2px; }
+  @media (max-height: 500px) { #tour { margin: auto; } }
+
+  #panel { width: min(100%, 30rem); max-width: 100%; max-height: min(85dvh, 40rem); margin: auto auto 0;
+    border-radius: 20px 20px 0 0; background: var(--bg); color: var(--fg); box-shadow: 0 -2px 24px #0006; }
+  #panel::backdrop { background: #0008; }
+  #panel > div { display: flex; flex-direction: column; gap: .75rem;
+    padding: 12px 16px calc(env(safe-area-inset-bottom) + 16px); }
+  #panel header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
+  #panel :is(button, select) { min-height: 48px; max-width: 100%; padding: .4rem .9rem; border: 1px solid var(--line);
+    border-radius: 14px; background: var(--soft); color: var(--fg); }
+  #panel label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-height: 48px; }
+  #panel input { width: 1.4rem; height: 1.4rem; }
   .strong { font-weight: 600; }
-  svg { vertical-align: -.1em; margin-right: .35em; }
-  button { font: inherit; min-height: 3.25rem; min-width: 3rem; padding: .5rem .75rem; border-radius: .75rem;
-           border: 2px solid var(--line); background: var(--soft); color: var(--fg); overflow-wrap: anywhere; }
-  button.main { background: var(--main); border-color: var(--main); color: var(--on-main); font-weight: 600; }
-  button.stop { border-color: var(--stop); color: var(--stop); background: var(--bg); font-weight: 600; }
-  .column { display: flex; flex-direction: column; gap: .5rem; }
-  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: .5rem; }
-  /* With “More” open the picture makes room, so that hanging up stays on the screen. */
-  body:has(#panel:not([hidden])) .picture { flex-basis: 6rem; min-height: 6rem; }
-  .panel { border: 2px solid var(--line); border-radius: 1rem; padding: .75rem; }
+  .strong svg { width: 1em; height: 1em; margin-inline-end: .35em; vertical-align: -.12em; }
   .code { font-size: 1.75rem; font-weight: 600; letter-spacing: .05em; }
+  summary { min-height: 48px; padding: .75rem 0; font-weight: 600; cursor: pointer; }
   dl { display: flex; flex-direction: column; gap: .25rem; }
   dl div { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 1rem; }
   dd { margin-left: auto; font-variant-numeric: tabular-nums; }
 </style>
-<div class="picture" data-in="ready connecting call" hidden>
-  <video id="remote" autoplay playsinline></video>
+<!-- Icons: Material Symbols Rounded, Copyright Google LLC, Apache License 2.0
+     (https://www.apache.org/licenses/LICENSE-2.0). -->
+<svg hidden aria-hidden="true">
+<symbol id="i-mic" viewBox="0 -960 960 960"><path d="M480-400q-50 0-85-35t-35-85v-240q0-50 35-85t85-35q50 0 85 35t35 85v240q0 50-35 85t-85 35Zm-40 240v-83q-92-13-157.5-78T203-479q-2-17 9-29t28-12q17 0 28.5 11.5T284-480q14 70 69.5 115T480-320q72 0 127-45.5T676-480q4-17 15.5-28.5T720-520q17 0 28 12t9 29q-14 91-79 157t-158 79v83q0 17-11.5 28.5T480-120q-17 0-28.5-11.5T440-160Z"/></symbol>
+<symbol id="i-mic-off" viewBox="0 -960 960 960"><path d="M672-377q-14-8-18-24.5t4-30.5q7-11 11.5-23.5T676-481q4-17 15.5-28t28.5-11q17 0 28 12t9 29q-3 23-10.5 45T727-392q-8 14-24.5 18.5T672-377ZM532-542 383-691q-11-11-17-25.5t-6-30.5v-13q0-50 35-85t85-35q50 0 85 35t35 85v189q0 27-24.5 37.5T532-542Zm-92 382v-84q-92-12-157.5-77T203-479q-2-17 9-29t28-12q17 0 28.5 11.5T284-480q14 70 69.5 115T480-320q34 0 64.5-10.5T600-360l57 57q-29 23-63.5 38.5T520-244v84q0 17-11.5 28.5T480-120q-17 0-28.5-11.5T440-160Zm324 76L84-764q-11-11-11-28t11-28q11-11 28-11t28 11l680 680q11 11 11 28t-11 28q-11 11-28 11t-28-11Z"/></symbol>
+<symbol id="i-camera" viewBox="0 -960 960 960"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h480q33 0 56.5 23.5T720-720v180l126-126q10-10 22-5t12 19v344q0 14-12 19t-22-5L720-420v180q0 33-23.5 56.5T640-160H160Z"/></symbol>
+<symbol id="i-camera-off" viewBox="0 -960 960 960"><path d="m720-540 126-126q10-10 22-5t12 19v344q0 14-12 19t-22-5L713-427q-10 14-28.5 17T652-421L341-732q-10-10-11.5-21t3.5-22q5-11 14-18t23-7h270q33 0 56.5 23.5T720-720v180Zm74 486L54-794q-11-11-11-28t11-28q11-11 28-11t28 11l740 740q11 11 11 28t-11 28q-11 11-28 11t-28-11ZM160-800l560 560q0 33-23.5 56.5T640-160H160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800Z"/></symbol>
+<symbol id="i-flip" viewBox="0 -960 960 960"><path d="M320-280q-33 0-56.5-23.5T240-360v-240q0-33 23.5-56.5T320-680h40l28-28q6-6 13.5-9t15.5-3h126q8 0 15.5 3t13.5 9l28 28h40q33 0 56.5 23.5T720-600v240q0 33-23.5 56.5T640-280H320Zm160-120q33 0 56.5-23.5T560-480q0-33-23.5-56.5T480-560q-33 0-56.5 23.5T400-480q0 33 23.5 56.5T480-400Zm0 400Q304 0 171.5-110.5T7-389q-3-17 6.5-31T40-436q17-2 30 8.5T86-400q26 131 124.5 219T444-82l-34-34q-11-11-11-28t11-28q11-11 28-11t28 11L598-40q7 7 4.5 16T591-13q-27 7-54.5 10T480 0Zm0-960q176 0 308.5 110T953-571q3 17-6.5 31T920-524q-17 2-30-8.5T874-560q-26-131-124.5-219T516-878l34 34q11 11 11 28t-11 28q-11 11-28 11t-28-11L362-920q-7-7-4.5-16t11.5-11q27-7 54.5-10t56.5-3Z"/></symbol>
+<symbol id="i-more" viewBox="0 -960 960 960"><path d="M240-400q-33 0-56.5-23.5T160-480q0-33 23.5-56.5T240-560q33 0 56.5 23.5T320-480q0 33-23.5 56.5T240-400Zm240 0q-33 0-56.5-23.5T400-480q0-33 23.5-56.5T480-560q33 0 56.5 23.5T560-480q0 33-23.5 56.5T480-400Zm240 0q-33 0-56.5-23.5T640-480q0-33 23.5-56.5T720-560q33 0 56.5 23.5T800-480q0 33-23.5 56.5T720-400Z"/></symbol>
+<symbol id="i-end" viewBox="0 -960 960 960"><path d="M480-640q118 0 232.5 47.5T916-450q12 12 12 28t-12 28l-92 90q-11 11-25.5 12t-26.5-8l-116-88q-8-6-12-14t-4-18v-114q-38-12-78-19t-82-7q-42 0-82 7t-78 19v114q0 10-4 18t-12 14l-116 88q-12 9-26.5 8T136-304l-92-90q-12-12-12-28t12-28q88-95 203-142.5T480-640Z"/></symbol>
+<symbol id="i-lock" viewBox="0 -960 960 960"><path d="M240-80q-33 0-56.5-23.5T160-160v-400q0-33 23.5-56.5T240-640h40v-80q0-83 58.5-141.5T480-920q83 0 141.5 58.5T680-720v80h40q33 0 56.5 23.5T800-560v400q0 33-23.5 56.5T720-80H240Zm240-200q33 0 56.5-23.5T560-360q0-33-23.5-56.5T480-440q-33 0-56.5 23.5T400-360q0 33 23.5 56.5T480-280ZM360-640h240v-80q0-50-35-85t-85-35q-50 0-85 35t-35 85v80Z"/></symbol>
+</svg>
+<canvas id="backdrop" aria-hidden="true" hidden></canvas>
+<video id="remote" autoplay playsinline></video>
+<div class="shade" aria-hidden="true"></div>
+<div class="shade up" aria-hidden="true" data-in="call" hidden></div>
+<div id="pip" data-corner="br" data-in="ready connecting call" hidden>
   <video id="self" autoplay playsinline muted></video>
 </div>
-<p id="state" class="strong" role="status"></p>
-<p id="hint" data-in="start" data-t="hint" hidden></p>
-<button id="preview" class="main" data-in="start" data-t="preview" hidden></button>
-<div class="column" data-in="ready" hidden>
-  <button id="join" class="main" data-t="join"></button>
-  <button id="sound" data-t="joinSound"></button>
-</div>
-<div id="panel" class="panel column" hidden>
-  <p class="strong"><svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg><span data-t="code"></span></p>
-  <p id="code" class="code"></p>
-  <p data-t="codeText"></p>
-  <p data-t="encryption"></p>
-  <p class="strong" data-t="values"></p>
-  <dl>
-    <div><dt data-t="size"></dt><dd id="size"></dd></div>
-    <div><dt data-t="rate"></dt><dd id="rate"></dd></div>
-    <div><dt data-t="kbit"></dt><dd id="kbit"></dd></div>
-    <div><dt data-t="delay"></dt><dd id="delay"></dd></div>
-    <div><dt data-t="loss"></dt><dd id="loss"></dd></div>
-    <div><dt data-t="path"></dt><dd id="path"></dd></div>
-  </dl>
-  <button id="close" data-t="close"></button>
-</div>
-<div id="tools" class="row" data-in="call" hidden>
-  <button id="mute"></button><button id="camera"></button><button id="more" data-t="more"></button>
-</div>
-<button id="leave" class="stop" data-in="connecting call" data-t="leave" hidden></button>
-<button id="retry" class="main" data-in="again" data-t="retry" hidden></button>
+<p id="top" data-in="call" hidden><svg role="img" data-label="encrypted"><use href="#i-lock"/></svg><span id="clock">0:00</span></p>
+<p id="mutedSign" role="img" data-label="micOff"><svg aria-hidden="true"><use href="#i-mic-off"/></svg></p>
+<main>
+  <div id="stack">
+    <p id="state" role="status"></p>
+    <p id="hint" data-in="start" data-t="hint" hidden></p>
+    <div id="toolbox" data-in="ready connecting call" hidden>
+      <div id="explain" role="status" hidden><strong id="explainTitle"></strong><p id="explainText"></p></div>
+      <div id="tools" role="group" data-label="call">
+        <button type="button" id="mute" data-in="ready call" data-name="mic" data-explain="micExplain" hidden><i><svg class="when-on" aria-hidden="true"><use href="#i-mic"/></svg><svg class="when-off" aria-hidden="true"><use href="#i-mic-off"/></svg></i><span></span></button>
+        <button type="button" id="camera" data-in="ready call" data-name="camera" data-explain="cameraExplain" hidden><i><svg class="when-on" aria-hidden="true"><use href="#i-camera"/></svg><svg class="when-off" aria-hidden="true"><use href="#i-camera-off"/></svg></i><span></span></button>
+        <button type="button" id="flip" data-in="ready" data-name="flip" data-explain="flipExplain" hidden><i><svg aria-hidden="true"><use href="#i-flip"/></svg></i><span></span></button>
+        <button type="button" id="more" data-in="call" data-name="more" data-explain="moreExplain" aria-haspopup="dialog" hidden><i><svg aria-hidden="true"><use href="#i-more"/></svg></i><span></span></button>
+        <button type="button" id="leave" data-in="connecting call" data-name="leave" data-explain="leaveExplain" hidden><i><svg aria-hidden="true"><use href="#i-end"/></svg></i><span></span></button>
+      </div>
+    </div>
+    <p id="tip" data-in="ready" hidden></p>
+    <button type="button" id="preview" class="pill" data-in="start" data-t="preview" hidden></button>
+    <button type="button" id="join" class="pill" data-in="ready" data-t="join" hidden></button>
+    <button type="button" id="retry" class="pill" data-in="again" data-t="retry" hidden></button>
+  </div>
+</main>
+<dialog id="panel" aria-labelledby="panelTitle">
+  <div>
+    <header><h2 id="panelTitle" data-t="more"></h2><button type="button" id="close" data-t="close"></button></header>
+    <p class="strong"><svg aria-hidden="true"><use href="#i-lock"/></svg><span data-t="code"></span></p>
+    <p id="code" class="code"></p>
+    <p data-t="codeText"></p>
+    <button type="button" id="switch" data-t="switchCamera"></button>
+    <label id="speakerRow" hidden><span data-t="speaker"></span><select id="speaker"></select></label>
+    <label><input type="checkbox" id="always"><span data-t="always"></span></label>
+    <button type="button" id="again" data-t="tour"></button>
+    <p data-t="encryption"></p>
+    <details>
+    <summary data-t="values"></summary>
+    <dl>
+      <div><dt data-t="size"></dt><dd id="size"></dd></div>
+      <div><dt data-t="rate"></dt><dd id="rate"></dd></div>
+      <div><dt data-t="kbit"></dt><dd id="kbit"></dd></div>
+      <div><dt data-t="delay"></dt><dd id="delay"></dd></div>
+      <div><dt data-t="loss"></dt><dd id="loss"></dd></div>
+      <div><dt data-t="path"></dt><dd id="path"></dd></div>
+    </dl>
+    </details>
+  </div>
+</dialog>
+<dialog id="tour" aria-labelledby="tourTitle" aria-describedby="tourText">
+  <div>
+    <h2 id="tourTitle"></h2>
+    <p id="tourText"></p>
+    <footer><span id="tourStep"></span><button type="button" id="tourNext"></button></footer>
+  </div>
+</dialog>
 <script>
 'use strict';
 // The caller's program reads the ICE username this page puts together, see src/link.rs. Both
@@ -85,9 +224,10 @@ const TEXTS = {
   en: {
     start: 'You are invited to a video call.',
     hint: 'Your browser will ask for camera and microphone. The other side sees and hears you only once you join.',
-    preview: 'Start preview', join: 'Join with video', joinSound: 'Sound only',
+    preview: 'Start preview', join: 'Join',
     leave: 'Hang up', retry: 'Try again',
-    ready: 'This is how the other side sees you once you join.',
+    ready: 'This is how the other side sees you.',
+    camOffReady: 'Your camera is off. The other side will only hear you.',
     readySound: 'No camera was found. The other side will only hear you.',
     connecting: 'Connecting\u00a0…', connected: 'Connected.',
     interrupted: 'Connection interrupted. Trying to reconnect\u00a0…',
@@ -106,23 +246,41 @@ const TEXTS = {
     blockedApple: 'If no question appears: tap the menu next to the address, open the settings of this website and allow camera and microphone.',
     nomic: 'No microphone was found. Connect one and try again.',
     busy: 'Another app is using the camera or microphone. Close it and try again.',
-    mute: 'Mute', unmute: 'Unmute', micOff: 'Your microphone is off.',
-    cameraOff: 'Stop camera', cameraOn: 'Start camera', camOff: 'Your camera is off.',
+    mic: 'Microphone', muted: 'Muted', micOff: 'Your microphone is off.',
+    camera: 'Camera', cameraShut: 'Camera off', camOff: 'Your camera is off.', flip: 'Flip',
     noCamera: 'No camera was found.', busyCamera: 'Another app is using the camera.',
     blockedCamera: 'The camera is blocked. Allow it in the website settings of the browser.',
     more: 'More', close: 'Close', code: 'Check code',
-    codeText: 'Read the digits to each other. If both sides see the same ones, nobody sits in between. If not, hang up.',
+    codeText: 'Read the digits to each other. If they are the same on both sides, nobody listens in on the way. If they differ, hang up.',
     encryption: 'Picture and sound are encrypted from end to end, also against future quantum computers. The network still sees who calls whom, when, and how much data flows.',
     values: 'Values', size: 'Picture', rate: 'Pictures per second', kbit: 'Data rate', delay: 'Delay', loss: 'Loss',
     path: 'Connection', unknown: 'unknown', local: 'direct, same network', internet: 'direct, internet',
     other: 'Something went wrong. Try again.',
+    leave: 'Hang up', call: 'Call', encrypted: 'Encrypted from end to end', selfView: 'Your picture, arrow keys move it',
+    micExplain: 'Turns your sound off and on again. While it is off, the other side cannot hear you.',
+    cameraExplain: 'Turns your picture off and on again.',
+    flipExplain: 'Switches between your cameras, for example front and back.',
+    moreExplain: 'Shows the check code and everything else.', leaveExplain: 'Ends the call.',
+    holdTip: 'Press and hold a symbol to see what it does.',
+    hoverTip: 'Point at a symbol to see what it does.',
+    switchCamera: 'Flip camera', speaker: 'Speaker', always: 'Always show the buttons', tour: 'Introduction',
+    tour1Title: 'Your picture',
+    tour1: 'This is how the other side sees you. You can turn microphone and camera off at any time.',
+    tour2Title: 'Buttons in the call',
+    tour2: 'They disappear after four seconds. Tap the picture and they are back. Press and hold a symbol to see what it does.',
+    tour2Hover: 'They disappear after four seconds. Move the pointer and they are back. Point at a symbol to see what it does.',
+    tour3Title: 'More',
+    tour3: 'Under “More” you find the check code, “Always show the buttons” and this introduction.',
+    step: '{n} of {all}', next: 'Next', done: 'Done',
+    stillOn: 'The call goes on. To end it, tap “Hang up”.',
   },
   de: {
     start: 'Du bist zu einem Videoanruf eingeladen.',
     hint: 'Der Browser fragt gleich nach Kamera und Mikrofon. Die andere Seite sieht und hört dich erst, wenn du beitrittst.',
-    preview: 'Vorschau starten', join: 'Mit Bild beitreten', joinSound: 'Nur mit Ton',
+    preview: 'Vorschau starten', join: 'Beitreten',
     leave: 'Auflegen', retry: 'Noch einmal versuchen',
-    ready: 'So sieht dich die andere Seite, sobald du beitrittst.',
+    ready: 'So sieht dich die andere Seite.',
+    camOffReady: 'Deine Kamera ist aus. Die andere Seite hört dich nur.',
     readySound: 'Es wurde keine Kamera gefunden. Die andere Seite hört dich nur.',
     connecting: 'Verbindung wird aufgebaut\u00a0…', connected: 'Verbunden.',
     interrupted: 'Verbindung unterbrochen. Ich verbinde neu\u00a0…',
@@ -141,27 +299,205 @@ const TEXTS = {
     blockedApple: 'Kommt keine Frage: Tippe neben der Adresse auf das Menü, öffne die Einstellungen dieser Website und erlaube Kamera und Mikrofon.',
     nomic: 'Es wurde kein Mikrofon gefunden. Schließe eines an und versuche es noch einmal.',
     busy: 'Eine andere App benutzt Kamera oder Mikrofon. Beende sie und versuche es noch einmal.',
-    mute: 'Stumm schalten', unmute: 'Mikrofon starten', micOff: 'Dein Mikrofon ist aus.',
-    cameraOff: 'Kamera stoppen', cameraOn: 'Kamera starten', camOff: 'Deine Kamera ist aus.',
+    mic: 'Mikrofon', muted: 'Stumm', micOff: 'Dein Mikrofon ist aus.',
+    camera: 'Kamera', cameraShut: 'Kamera aus', camOff: 'Deine Kamera ist aus.', flip: 'Drehen',
     noCamera: 'Es wurde keine Kamera gefunden.', busyCamera: 'Eine andere App benutzt die Kamera.',
     blockedCamera: 'Die Kamera ist gesperrt. Erlaube sie in den Website-Einstellungen des Browsers.',
     more: 'Mehr', close: 'Schließen', code: 'Prüfcode',
-    codeText: 'Lest euch die Ziffern vor. Seht ihr beide dieselben, sitzt niemand dazwischen. Sonst legt auf.',
+    codeText: 'Lest euch die Ziffern vor. Sind sie auf beiden Seiten gleich, hört unterwegs niemand mit. Sind sie verschieden, legt auf.',
     encryption: 'Bild und Ton sind von Ende zu Ende verschlüsselt, auch gegen künftige Quantencomputer. Das Netz sieht weiterhin, wer wann mit wem spricht und wie viele Daten fließen.',
     values: 'Werte', size: 'Bild', rate: 'Bilder je Sekunde', kbit: 'Datenrate', delay: 'Verzögerung', loss: 'Verlust',
     path: 'Verbindung', unknown: 'unbekannt', local: 'direkt, im selben Netz', internet: 'direkt, übers Internet',
     other: 'Etwas ist schiefgegangen. Versuche es noch einmal.',
+    leave: 'Auflegen', call: 'Anruf', encrypted: 'Ende-zu-Ende verschlüsselt', selfView: 'Dein Bild, mit den Pfeiltasten verschiebbar',
+    micExplain: 'Schaltet deinen Ton aus und wieder ein. Solange er aus ist, hört dich die andere Seite nicht.',
+    cameraExplain: 'Schaltet dein Bild aus und wieder ein.',
+    flipExplain: 'Wechselt zwischen deinen Kameras, zum Beispiel vorn und hinten.',
+    moreExplain: 'Zeigt den Prüfcode und alles Weitere.', leaveExplain: 'Beendet den Anruf.',
+    holdTip: 'Halte ein Symbol gedrückt, um zu sehen, was es tut.',
+    hoverTip: 'Zeig auf ein Symbol, um zu sehen, was es tut.',
+    switchCamera: 'Kamera drehen', speaker: 'Lautsprecher', always: 'Knöpfe immer zeigen', tour: 'Einführung',
+    tour1Title: 'Dein Bild',
+    tour1: 'So sieht dich die andere Seite. Mikrofon und Kamera kannst du jederzeit ausschalten.',
+    tour2Title: 'Knöpfe im Anruf',
+    tour2: 'Sie verschwinden nach vier Sekunden. Tippe auf das Bild, dann sind sie wieder da. Halte ein Symbol gedrückt, um zu sehen, was es tut.',
+    tour2Hover: 'Sie verschwinden nach vier Sekunden. Bewege den Zeiger, dann sind sie wieder da. Zeig auf ein Symbol, um zu sehen, was es tut.',
+    tour3Title: 'Mehr',
+    tour3: 'Unter „Mehr“ findest du den Prüfcode, „Knöpfe immer zeigen“ und diese Einführung.',
+    step: '{n} von {all}', next: 'Weiter', done: 'Fertig',
+    stillOn: 'Der Anruf läuft weiter. Zum Beenden tippe auf „Auflegen“.',
   },
 };
 const LANG = navigator.language.startsWith('de') ? 'de' : 'en';
 const T = TEXTS[LANG];
 const $ = id => document.getElementById(id);
-const say = text => { $('state').textContent = text; };
+const say = text => {
+  $('state').textContent = text;
+  $('state').classList.remove('sr');
+};
 // Shows one step: start, ready, connecting, call, again (another try helps) or over.
 function view(name) {
   document.body.dataset.view = name;
   for (const part of document.querySelectorAll('[data-in]')) part.hidden = !part.dataset.in.split(' ').includes(name);
-  if (name !== 'call') more(false);
+  if (name !== 'call') {
+    more(false);
+    $('backdrop').hidden = true;
+  }
+  if ((name === 'again' || name === 'over') && $('tour').open) $('tour').close();
+  // The own picture can be moved only while it is the small one.
+  const pip = $('pip');
+  pip.tabIndex = name === 'call' ? 0 : -1;
+  if (name === 'call') {
+    pip.setAttribute('role', 'button');
+    pip.setAttribute('aria-label', T.selfView);
+  } else {
+    pip.removeAttribute('role');
+    pip.removeAttribute('aria-label');
+    pip.style.transform = '';
+  }
+  hideExplain();
+  stir();
+}
+
+// In a running call the buttons go after four seconds; a touch, the pointer or a key brings them back.
+const QUIET_AFTER = 4000, HOLD = 500;
+const hover = matchMedia('(hover: hover)');
+let quietTimer, holdTimer, pressed, held = false, swallow = false, back = false;
+let since, ticking, painting, cameraFound = false, changing = false;
+
+const isQuiet = () => document.body.classList.contains('quiet');
+
+// Never take the buttons away from someone who is using them, or while there is no picture to see.
+function busy() {
+  const { picture, always } = document.body.dataset;
+  return picture !== 'live' || always === 'true' || broken || back || !$('explain').hidden || $('panel').open ||
+    $('tour').open || $('tools').querySelector(':focus-visible') !== null || $('pip').matches(':focus-visible') ||
+    hover.matches && $('tools').matches(':hover');
+}
+
+function stir() {
+  document.body.classList.remove('quiet');
+  clearTimeout(quietTimer);
+  if (document.body.dataset.view !== 'call') return;
+  quietTimer = setTimeout(() => {
+    if (busy()) return stir();
+    // No invisible button may take the next Enter.
+    if ($('tools').contains(document.activeElement)) document.activeElement.blur();
+    document.body.classList.add('quiet');
+  }, QUIET_AFTER);
+}
+
+function hideExplain() {
+  $('explain').hidden = true;
+  for (const button of $('tools').children) button.classList.remove('held');
+}
+
+// Holding a symbol says what it does; it never switches anything.
+function describe(button) {
+  $('explainTitle').textContent = T[button.dataset.name];
+  $('explainText').textContent = T[button.dataset.explain];
+  $('explain').hidden = false;
+  button.classList.add('held');
+}
+
+// What the browser keeps between calls: that the introduction was seen, and one setting.
+function stored(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function store(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Without storage the introduction only comes again.
+  }
+}
+
+// The introduction has three steps; Back goes one step back in it.
+function showStep(n) {
+  const second = hover.matches ? T.tour2Hover : T.tour2;
+  const [title, text] = [[T.tour1Title, T.tour1], [T.tour2Title, second], [T.tour3Title, T.tour3]][n - 1];
+  $('tourTitle').textContent = title;
+  $('tourText').textContent = text;
+  $('tourStep').textContent = T.step.replace('{n}', n).replace('{all}', 3);
+  $('tourNext').textContent = n < 3 ? T.next : T.done;
+  $('tour').dataset.step = n;
+}
+
+function openTour(fromMore) {
+  // From “More” it takes the place of that step in the history.
+  history[fromMore ? 'replaceState' : 'pushState']({ tour: 1 }, '');
+  more(false);
+  showStep(1);
+  $('tour').showModal();
+}
+
+function closeTour() {
+  if ($('tour').open) $('tour').close();
+  store('amsel-tour', '1');
+  stir();
+}
+
+function finishTour() {
+  const steps = history.state?.tour ?? 0;
+  closeTour();
+  if (steps) history.go(-steps);
+}
+
+function nextStep() {
+  const n = Number($('tour').dataset.step);
+  if (n >= 3) return finishTour();
+  history.pushState({ tour: n + 1 }, '');
+  showStep(n + 1);
+}
+
+// Three passes of a box blur, across and down, over the few pixels of the tiny copy.
+function soften({ data, width, height }) {
+  const line = (length, start, step) => {
+    const was = Array.from({ length }, (_, i) => data.slice(start + i * step, start + i * step + 3));
+    for (let i = 0; i < length; i++) {
+      for (let colour = 0; colour < 3; colour++) {
+        let sum = 0;
+        for (let k = i - 2; k <= i + 2; k++) sum += was[Math.min(length - 1, Math.max(0, k))][colour];
+        data[start + i * step + colour] = sum / 5;
+      }
+    }
+  };
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < height; y++) line(width, y * width * 4, 4);
+    for (let x = 0; x < width; x++) line(height, x * 4, width * 4);
+  }
+}
+
+// Where the other picture leaves bars, a tiny copy of it, taken once a second, blurred and dark,
+// fills them.
+function drawBackdrop() {
+  const remote = $('remote'), canvas = $('backdrop');
+  const { videoWidth: width, videoHeight: height } = remote;
+  // A picture that nearly fits fills the window: at most a twelfth is cut off at each of two sides.
+  const shape = width * innerHeight / (height * innerWidth), fills = shape > 1 / 1.2 && shape < 1.2;
+  remote.style.objectFit = fills ? 'cover' : '';
+  canvas.hidden = document.body.dataset.view !== 'call' || !width || !height || fills;
+  if (canvas.hidden || document.hidden) return;
+  canvas.width = 48;
+  canvas.height = Math.max(1, Math.round(48 * height / width));
+  const copy = canvas.getContext('2d', { willReadFrequently: true });
+  copy.drawImage(remote, 0, 0, canvas.width, canvas.height);
+  const pixels = copy.getImageData(0, 0, canvas.width, canvas.height);
+  soften(pixels);
+  copy.putImageData(pixels, 0, 0);
+  copy.fillStyle = 'rgb(0 0 0 / 45%)';
+  copy.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+// How long the call has lasted.
+function tick() {
+  const seconds = Math.floor((performance.now() - since) / 1000), two = n => String(n).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+  $('clock').textContent = `${hours ? `${hours}:${two(minutes)}` : minutes}:${two(seconds % 60)}`;
 }
 
 const MID = 'urn:ietf:params:rtp-hdrext:sdes:mid';
@@ -524,7 +860,7 @@ function buildAnswer(offer, link, ufrag, password) {
   const { opus, h264, rtx } = offer;
   return ['v=0', 'o=- 1 1 IN IP4 0.0.0.0', 's=-', 't=0 0', `a=group:BUNDLE ${offer.mids.join(' ')}`,
     ...section('audio', offer.mids[0], [opus], [
-      'a=msid:amsel audio', `a=rtpmap:${opus} opus/48000/2`, `a=fmtp:${opus} minptime=10;useinbandfec=1`,
+      'a=msid:amsel audio', `a=rtpmap:${opus} opus/48000/2`, `a=fmtp:${opus} minptime=10;useinbandfec=1;maxaveragebitrate=64000`,
       `a=rtcp-fb:${opus} transport-cc`]),
     ...section('video', offer.mids[1], rtx ? [h264, rtx] : [h264], [
       'a=msid:amsel video', `a=rtpmap:${h264} H264/90000`,
@@ -551,6 +887,8 @@ function end(text, again) {
   clearTimeout(gone);
   for (const peer of [spare, pc]) if (peer) close(peer);
   wake?.release().catch(() => {});
+  clearInterval(painting);
+  clearInterval(ticking);
   media?.getTracks().forEach(track => track.stop());
   $('remote').srcObject = $('self').srcObject = null;
   say(text);
@@ -593,9 +931,22 @@ async function technical() {
   };
 }
 
-// The own picture, unless there is none or it would cover the small one of the other side.
+// The own picture, unless there is none.
 function showSelf() {
-  $('self').hidden = !media?.getVideoTracks().length || !$('panel').hidden;
+  const picture = media?.getVideoTracks().length > 0;
+  $('pip').classList.toggle('none', !picture);
+  document.body.classList.toggle('nopicture', !picture);
+}
+
+// Each button shows what is off, by colour, symbol and word.
+function buttons() {
+  const sound = media.getAudioTracks()[0].enabled, picture = media.getVideoTracks().length > 0;
+  for (const [id, on, word] of [['mute', sound, sound ? T.mic : T.muted], ['camera', picture, picture ? T.camera : T.cameraShut]]) {
+    $(id).classList.toggle('off', !on);
+    $(id).querySelector('span').textContent = word;
+  }
+  document.body.classList.toggle('muted', !sound);
+  showSelf();
 }
 
 let reading;
@@ -613,26 +964,32 @@ async function readValues() {
   $('path').textContent = v.path === null ? T.unknown : v.path === 'local' ? T.local : T.internet;
 }
 
-// The panel takes the place of the buttons, except for the one which ends the call.
+// “More” lies over the call as a sheet.
 function more(open) {
+  const panel = $('panel');
   clearInterval(reading);
   if (open) {
     readValues();
     reading = setInterval(readValues, 1000);
-  }
-  $('panel').hidden = !open;
-  $('tools').hidden = open || document.body.dataset.view !== 'call';
-  showSelf();
+    if (!panel.open) panel.showModal();
+  } else if (panel.open) panel.close();
 }
 
-// What the buttons do next and what the call is like now.
+// What the buttons and the line above them say about the call, or about the preview.
 function status(problem) {
+  buttons();
   const muted = !media.getAudioTracks()[0].enabled, picture = media.getVideoTracks().length > 0;
-  $('mute').textContent = muted ? T.unmute : T.mute;
-  $('camera').textContent = picture ? T.cameraOff : T.cameraOn;
-  showSelf();
-  $('code').textContent = pc.code;
-  say(broken ? T.interrupted : [T.connected, muted && T.micOff, problem || !picture && T.camOff].filter(Boolean).join(' '));
+  const ready = document.body.dataset.view === 'ready';
+  const noPicture = !picture && (!ready ? T.camOff : cameraFound ? T.camOffReady : T.readySound);
+  const notes = [muted && T.micOff, problem || noPicture].filter(Boolean).join(' ');
+  if (ready) say(notes || T.ready);
+  else {
+    $('code').textContent = pc.code;
+    say(broken ? T.interrupted : notes || T.connected);
+    // A call which is as it should be needs no words; screen readers still hear them.
+    $('state').classList.toggle('sr', !broken && !notes);
+  }
+  if (problem) stir();
 }
 
 function toggleSound() {
@@ -641,29 +998,78 @@ function toggleSound() {
   status();
 }
 
-// Off means that the camera itself stops, light included.
-async function toggleCamera() {
+// Stops the camera in use and, if wanted, starts another one.
+async function useCamera(wanted) {
+  const old = media.getVideoTracks()[0];
+  if (old) {
+    old.stop();
+    media.removeTrack(old);
+  }
+  if (!wanted) return;
+  const fresh = (await navigator.mediaDevices.getUserMedia({ video: wanted })).getVideoTracks()[0];
+  if (over) return fresh.stop();
+  media.addTrack(fresh);
+  cameraFound = true;
+}
+
+async function changeCamera(work) {
+  if (changing) return;
   let problem;
-  $('camera').disabled = true;
+  changing = true;
+  $('join').disabled = true;
   try {
-    const track = media.getVideoTracks()[0];
-    if (track) {
-      track.stop();
-      media.removeTrack(track);
-    } else {
-      const fresh = (await navigator.mediaDevices.getUserMedia({ video: PICTURE })).getVideoTracks()[0];
-      if (over) return fresh.stop();
-      media.addTrack(fresh);
-    }
+    await work();
     await Promise.all([pc, spare].filter(peer => peer?.confirmed).map(wire));
   } catch (error) {
     console.warn(error);
     problem = { NotFoundError: T.noCamera, OverconstrainedError: T.noCamera, NotReadableError: T.busyCamera,
       AbortError: T.busyCamera, NotAllowedError: T.blockedCamera }[error.name] ?? T.other;
+    await Promise.all([pc, spare].filter(peer => peer?.confirmed).map(wire)).catch(again => console.warn(again));
   } finally {
-    $('camera').disabled = false;
+    changing = false;
+    $('join').disabled = false;
   }
   if (!over) status(problem);
+}
+
+// Off means that the camera itself stops, light included.
+function toggleCamera() {
+  return changeCamera(() => useCamera(media.getVideoTracks().length ? null : chosen));
+}
+
+// Front and back on a phone, the next camera elsewhere.
+function flipCamera() {
+  return changeCamera(async () => {
+    const track = media.getVideoTracks()[0];
+    if (!track) return;
+    const before = chosen, { facingMode, deviceId } = track.getSettings();
+    let next;
+    if (facingMode === 'user' || facingMode === 'environment') {
+      next = { ...PICTURE, facingMode: { exact: facingMode === 'user' ? 'environment' : 'user' } };
+    } else {
+      const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+      const { facingMode: _, ...rest } = PICTURE;
+      next = { ...rest, deviceId: { exact: cameras[(cameras.findIndex(d => d.deviceId === deviceId) + 1) % cameras.length].deviceId } };
+    }
+    try {
+      await useCamera(next);
+      chosen = next;
+    } catch (error) {
+      await useCamera(before);
+      throw error;
+    }
+  });
+}
+
+// Offers only what there is: a second camera, and speakers where the browser can choose one.
+async function devices() {
+  const all = await navigator.mediaDevices.enumerateDevices();
+  document.body.classList.toggle('onecamera', all.filter(d => d.kind === 'videoinput').length < 2);
+  const outputs = all.filter(d => d.kind === 'audiooutput' && d.label);
+  $('speakerRow').hidden = !$('remote').setSinkId || outputs.length < 2;
+  $('speaker').replaceChildren(...outputs.map(d => new Option(d.label, d.deviceId)));
+  $('speaker').value = $('remote').sinkId || 'default';
+  if ($('speaker').selectedIndex < 0) $('speaker').selectedIndex = 0;
 }
 
 // A screen which goes dark would make Safari mute camera and microphone.
@@ -690,6 +1096,12 @@ function established() {
   spare = null;
   performance.mark('connected');
   if (document.body.dataset.view !== 'call') view('call');
+  if (since === undefined) {
+    since = performance.now();
+    tick();
+    ticking = setInterval(tick, 1000);
+    painting = setInterval(drawBackdrop, 1000);
+  }
   technical();
   status();
 }
@@ -718,6 +1130,7 @@ function interrupted() {
   if (broken) return;
   broken = true;
   say(T.interrupted);
+  stir();
   setTimeout(() => { if (broken) reconnect(); }, 3000);
   retry = setInterval(reconnect, 8000);
   // The program has ended the call by now, and the link is used up: nothing to try again.
@@ -759,14 +1172,17 @@ function reason(error) {
 }
 
 const PICTURE = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: 'user' };
+// The browser's own processing of the sound, so that nothing is filtered twice.
+const SOUND = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+let chosen = PICTURE;
 
 // Without a usable camera the call goes on with sound only.
 async function capture() {
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: true, video: PICTURE });
+    return await navigator.mediaDevices.getUserMedia({ audio: SOUND, video: PICTURE });
   } catch (error) {
     if (!['NotFoundError', 'NotReadableError', 'OverconstrainedError'].includes(error.name)) throw error;
-    return navigator.mediaDevices.getUserMedia({ audio: true });
+    return navigator.mediaDevices.getUserMedia({ audio: SOUND });
   }
 }
 
@@ -850,22 +1266,16 @@ async function preview() {
   $('preview').disabled = true;
   await checkBrowser();
   media = await capture();
-  const picture = media.getVideoTracks().length > 0;
+  cameraFound = media.getVideoTracks().length > 0;
   $('self').srcObject = media;
-  $('join').hidden = !picture;
-  $('sound').classList.toggle('main', !picture);
-  say(picture ? T.ready : T.readySound);
   view('ready');
+  status();
+  devices().catch(error => console.warn(error));
+  if (!stored('amsel-tour')) openTour();
 }
 
-async function join(picture) {
+async function join() {
   started = true;
-  if (!picture) {
-    for (const track of media.getVideoTracks()) {
-      track.stop();
-      media.removeTrack(track);
-    }
-  }
   say(T.connecting);
   view('connecting');
   link = readLink(location.hash.slice(1));
@@ -880,16 +1290,160 @@ async function join(picture) {
 
 document.documentElement.lang = LANG;
 for (const part of document.querySelectorAll('[data-t]')) part.textContent = T[part.dataset.t];
+for (const part of document.querySelectorAll('[data-label]')) part.setAttribute('aria-label', T[part.dataset.label]);
+$('tip').textContent = hover.matches ? T.hoverTip : T.holdTip;
+$('always').checked = stored('amsel-always') === 'true';
+document.body.dataset.always = $('always').checked;
+document.body.classList.add('onecamera');
+new ResizeObserver(() => document.documentElement.style.setProperty('--stack', `${$('stack').offsetHeight}px`))
+  .observe($('stack'));
+
+for (const button of $('tools').children) {
+  button.querySelector('span').textContent = T[button.dataset.name];
+  button.title = T[button.dataset.explain]; // A computer shows it under the pointer.
+  button.addEventListener('pointerdown', event => {
+    pressed = event;
+    holdTimer = setTimeout(() => {
+      held = true;
+      describe(button);
+    }, HOLD);
+  });
+  button.addEventListener('pointermove', event => {
+    if (pressed && Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) > 10) clearTimeout(holdTimer);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+    button.addEventListener(type, () => clearTimeout(holdTimer));
+  }
+  button.addEventListener('contextmenu', event => event.preventDefault());
+}
+
+// Capturing, so that these come before the buttons themselves.
+window.addEventListener('pointerdown', () => {
+  swallow = isQuiet(); // The first tap only brings the buttons back.
+  held = false;
+  hideExplain();
+  stir();
+}, true);
+window.addEventListener('keydown', event => {
+  if (isQuiet() && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+  if (event.key === 'Escape') hideExplain();
+  stir();
+}, true);
+for (const type of ['pointermove', 'focusin']) window.addEventListener(type, () => stir(), true);
+document.addEventListener('click', event => {
+  if (event.detail !== 0 && (held || swallow)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  held = swallow = false;
+}, true);
+
+for (const type of ['loadedmetadata', 'resize', 'playing', 'emptied']) {
+  $('remote').addEventListener(type, () => {
+    const picture = $('remote').videoWidth ? 'live' : '';
+    if ((document.body.dataset.picture ?? '') !== picture) {
+      document.body.dataset.picture = picture;
+      stir();
+    }
+    drawBackdrop();
+  });
+}
+window.addEventListener('resize', drawBackdrop);
+
+// The own picture moves into any corner, by dragging or with the keyboard.
+const pip = $('pip');
+let dragged;
+pip.addEventListener('pointerdown', event => {
+  if (document.body.dataset.view !== 'call') return;
+  dragged = event;
+  pip.setPointerCapture(event.pointerId);
+});
+pip.addEventListener('pointermove', event => {
+  if (dragged) pip.style.transform = `translate(${event.clientX - dragged.clientX}px, ${event.clientY - dragged.clientY}px)`;
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  pip.addEventListener(type, () => {
+    if (dragged && pip.style.transform) {
+      const box = pip.getBoundingClientRect();
+      pip.dataset.corner = (box.top + box.height / 2 < innerHeight / 2 ? 't' : 'b')
+        + (box.left + box.width / 2 < innerWidth / 2 ? 'l' : 'r');
+    }
+    pip.style.transform = '';
+    dragged = null;
+  });
+}
+pip.addEventListener('keydown', event => {
+  if (document.body.dataset.view !== 'call') return;
+  let [v, h] = pip.dataset.corner;
+  const next = { br: 'bl', bl: 'tl', tl: 'tr', tr: 'br' };
+  if (event.key === 'ArrowUp') v = 't';
+  else if (event.key === 'ArrowDown') v = 'b';
+  else if (event.key === 'ArrowLeft') h = 'l';
+  else if (event.key === 'ArrowRight') h = 'r';
+  else if (event.key === 'Enter' || event.key === ' ') [v, h] = next[v + h];
+  else return;
+  event.preventDefault();
+  pip.dataset.corner = v + h;
+});
+
 const failed = error => end(reason(error), error.message !== 'outdated');
 $('preview').onclick = () => preview().catch(failed);
-$('join').onclick = () => join(true).catch(failed);
-$('sound').onclick = () => join(false).catch(failed);
+$('join').onclick = () => {
+  // A step of its own, so that Back does not hang up right away.
+  history.pushState({ call: true }, '');
+  join().catch(failed);
+};
 $('mute').onclick = toggleSound;
 $('camera').onclick = toggleCamera;
+$('flip').onclick = $('switch').onclick = flipCamera;
+$('speaker').onchange = () => $('remote').setSinkId($('speaker').value).catch(error => console.warn(error));
+navigator.mediaDevices?.addEventListener('devicechange', () => {
+  if (media && !over) devices().catch(error => console.warn(error));
+});
+$('always').onchange = () => {
+  document.body.dataset.always = $('always').checked;
+  store('amsel-always', $('always').checked);
+};
 // “More” is one step of its own: Back closes it and the call goes on.
-$('more').onclick = () => { history.pushState({ more: true }, ''); more(true); };
-$('close').onclick = () => { more(false); history.back(); };
-window.addEventListener('popstate', () => { if (!$('panel').hidden) more(false); });
+$('more').onclick = () => {
+  history.pushState({ more: true }, '');
+  more(true);
+};
+$('close').onclick = () => more(false);
+$('panel').addEventListener('click', event => { if (event.target === $('panel')) more(false); }); // beside the sheet
+$('panel').addEventListener('close', () => {
+  clearInterval(reading);
+  if (history.state?.more) history.back();
+  stir();
+});
+$('again').onclick = () => openTour(true);
+$('tourNext').onclick = nextStep;
+$('tour').addEventListener('cancel', event => {
+  event.preventDefault();
+  finishTour();
+});
+
+window.addEventListener('popstate', () => {
+  const state = history.state ?? {};
+  if ($('tour').open) return state.tour ? showStep(state.tour) : closeTour();
+  if ($('panel').open) return more(false);
+  const { view: now } = document.body.dataset;
+  if (!state.call && (now === 'call' || now === 'connecting') && !over) {
+    back = true;
+    say(T.stillOn);
+    stir();
+  }
+});
+// After a Back which was caught, the next touch or key sets that step up again.
+for (const type of ['pointerup', 'keydown']) {
+  window.addEventListener(type, event => {
+    if (!back || over || event.altKey || event.metaKey || event.key === 'Alt' || event.key === 'Meta') return;
+    back = false;
+    history.pushState({ call: true }, '');
+    if (document.body.dataset.view === 'call') status();
+    else say(T.connecting);
+  });
+}
 $('leave').onclick = () => end(T.ended);
 $('retry').onclick = () => location.reload();
 // A new link pasted into this tab changes only the part after “#” and loads nothing by itself.
