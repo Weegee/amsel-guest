@@ -1,8 +1,8 @@
-# Gastseite von Lalia
+# Gastseite von Amsel
 
 [English](README.md)
 
-Diese Seite öffnet ein Gast, um einem Lalia-Anruf beizutreten. Lalia ist ein privater Prototyp für Videoanrufe zu zweit: Bild und Ton gehen direkt zwischen den beiden Geräten hin und her.
+Diese Seite öffnet ein Gast, um einem Amsel-Anruf beizutreten. Amsel ist ein privater Prototyp für Videoanrufe zu zweit: Bild und Ton gehen direkt zwischen den beiden Geräten hin und her.
 
 Öffne den Link, den du bekommen hast, tippe auf **Beitreten** und erlaube Kamera und Mikrofon. Ohne einen solchen Link tut die Seite nichts.
 

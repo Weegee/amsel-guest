@@ -1,8 +1,8 @@
-# Lalia guest page
+# Amsel guest page
 
 [Deutsch](README.de.md)
 
-The page a guest opens to join a Lalia call. Lalia is a private prototype for one-to-one video calls: sound and picture go directly between the two devices.
+The page a guest opens to join an Amsel call. Amsel is a private prototype for one-to-one video calls: sound and picture go directly between the two devices.
 
 Open the link you were sent, tap **Join** and allow camera and microphone. Without such a link the page does nothing.
 
