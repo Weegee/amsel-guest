@@ -1,12 +1,9 @@
-# Gastseite von Amsel
+# Alte Adresse der Amsel-Gastseite
 
 [English](README.md)
 
-Diese Seite öffnet ein Gast, um einem Amsel-Anruf beizutreten. Amsel ist ein privater Prototyp für Videoanrufe zu zweit: Bild und Ton gehen direkt zwischen den beiden Geräten hin und her.
+Die Gastseite von [Amsel](https://github.com/Weegee/amsel) ist nach <https://amsel-app.github.io/> umgezogen. Diese Seite leitet nur alte Links dorthin weiter, samt dem Teil hinter `#`, den kein Server sieht.
 
-Öffne den Link, den du bekommen hast, tippe auf **Beitreten** und erlaube Kamera und Mikrofon. Ohne Link fragt die Seite nach einem.
-
-- Die Seite startet nur den Anruf. GitHub liefert sie aus und sieht deine IP-Adresse, aber nicht den geheimen Teil des Links.
-- Sie lädt nichts von anderen Seiten. Sie legt sich und deine Einstellungen auf dem Gerät ab, damit sie ohne Netz startet.
+Hast du unter dieser Adresse Kontakte, eine Einstellung oder die Seite auf dem Home-Bildschirm, sagt sie dir vorher, was zurückbleibt.
 
 Lizenz: GPL-3.0-or-later. Mit Hilfe eines LLM erstellt.

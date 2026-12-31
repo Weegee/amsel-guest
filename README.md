@@ -1,12 +1,9 @@
-# Amsel guest page
+# Old address of the Amsel guest page
 
 [Deutsch](README.de.md)
 
-The page a guest opens to join an Amsel call. Amsel is a private prototype for one-to-one video calls: sound and picture go directly between the two devices.
+The guest page of [Amsel](https://github.com/Weegee/amsel) has moved to <https://amsel-app.github.io/>. This page only forwards old links there, together with the part after `#`, which no server sees.
 
-Open the link you were sent, tap **Join** and allow camera and microphone. Without a link the page asks for one.
-
-- The page only starts the call. GitHub delivers it and sees your IP address, but not the secret part of the link.
-- It loads nothing from other sites. It keeps itself and your settings on the device, so that it starts without network.
+If you kept contacts, a setting or the page on your home screen under this address, it tells you first what stays behind.
 
 Licence: GPL-3.0-or-later. Made with the help of an LLM.
